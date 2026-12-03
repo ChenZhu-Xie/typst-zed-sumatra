@@ -126,3 +126,5 @@ just integration
 保存跳转任务显式使用 Windows cmd.exe /d，禁用 AutoRun，不经过 PowerShell 或其 profile；任务终端设为 reveal: never，不自动展开。一次性安装脚本仍使用 PowerShell，它不参与按键跳转。
 
 Zed 任务的 ZED_COLUMN 是 UTF-8 字节列，任务入口会转换为预览协议字符列；手动 jump 参数仍使用从 1 开始的字符列。隐藏任务诊断见 .runtime/forward.log。保存期间再次修改导致编译重试时，客户端会继续等待。
+
+连续 Ctrl+S 时保存仍由 Zed 执行。桥接检测源文件变化后额外等待 250ms 稳定窗口再编译，编译串行执行，不积压历史版本。正向请求等待 250ms，并在查询前后淘汰被新请求替代的光标；被替代的任务正常退出，不打开查看器。已经发送给查看器的跳转无法撤回。升级后重启 watcher，并重新运行 setup-forward.ps1 启用并发任务。源目录仍每 600ms 轮询，因此稳定窗口不是从最后一次按键精确计时。

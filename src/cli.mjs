@@ -24,7 +24,7 @@ export async function watch(config) {
   let mapper=null, records=new Map(), ready=false, building=false, lastHash='', error=null, next=1, queue=Promise.resolve(), stopping=false;
   // Persist the counter: cached viewer records from previous generations must never resolve to new text.
   if(fs.existsSync(meta)){try{next=read(meta).nextRecord||1;}catch{}}
-  let metadata;
+  let metadata, latestForward=null, forwardAt=0;
   const saveMeta=()=>fs.writeFileSync(meta,JSON.stringify({...metadata,nextRecord:next},null,2));
   const check=()=>{if(!ready||building)throw Error(error||'PDF/source map is not ready');if(fingerprint(config.root)!==lastHash)throw Error('Source changed; save and wait for rebuild');};
   const server=http.createServer(async(req,res)=>{
@@ -40,7 +40,12 @@ export async function watch(config) {
       const forward=req.url==='/forward';
       if(forward) { zedArgs(payload); if(!payload.filepath.endsWith('.typ'))throw Error('Expected a Typst file'); }
       else if(!Number.isSafeInteger(id)||id<1)throw Error('Invalid record');
+      if(forward && payload.requestId && payload.register) {latestForward=payload.requestId;forwardAt=Date.now();}
+      const superseded=()=>forward && payload.requestId && payload.requestId!==latestForward;
+      if(superseded())return reply(200,{superseded:true});
       const task=queue.then(async()=>{
+        if(forward && payload.requestId)await sleep(Math.max(0,250-(Date.now()-forwardAt)));
+        if(superseded())return {superseded:true};
         check(); const point=forward?payload:records.get(id);if(!point)throw Error('Stale PDF record; reload PDF and retry');
         const active=mapper;
         // Tinymist v0.14.20 resolves the boundary before a line to the preceding newline.
@@ -50,6 +55,7 @@ export async function watch(config) {
           if(text?.length)point.column=2;
         }
         const result=await active.query(point,forward?'forward':'inverse');
+        if(superseded())return {superseded:true};
         check();if(active!==mapper)throw Error('PDF generation changed');
         if(!result)throw Error('This PDF position has no source span');
         if(forward) {
@@ -92,7 +98,14 @@ export async function watch(config) {
   process.once('SIGINT',stop);process.once('SIGTERM',stop);
   try {
     console.log(`Bridge metadata: ${meta}`);
-    while(!stopping){const hash=fingerprint(config.root);if(hash!==lastHash||mapper?.error)await build(hash);await sleep(600);}
+    while(!stopping){
+      const hash=fingerprint(config.root);
+      if(hash!==lastHash||mapper?.error){
+        await sleep(250);
+        if(!stopping && fingerprint(config.root)===hash)await build(hash);
+      }
+      await sleep(600);
+    }
   }finally{stop();}
 }
 export async function resolve(meta,id,open=false) {
@@ -104,13 +117,14 @@ export async function resolve(meta,id,open=false) {
   return target;
 }
 export async function forward(meta,filepath,line,column) {
-  const payload={filepath:path.resolve(filepath),line:Number(line),column:Number(column)};
+  const payload={filepath:path.resolve(filepath),line:Number(line),column:Number(column),requestId:crypto.randomUUID(),register:true};
   zedArgs(payload);
   const deadline=Date.now()+120000;
   while(Date.now()<deadline) {
     const m=read(meta);
     const response=await fetch(`http://127.0.0.1:${m.port}/forward`,{method:'POST',headers:{Authorization:`Bearer ${m.token}`,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(10000)});
     const target=await response.json();
+    payload.register=false;
     if(response.ok)return target;
     if(!/not ready|Source changed|generation changed|Mapper stopped|Files changed.*retrying/.test(target.error))throw Error(target.error);
     await sleep(200);
@@ -129,6 +143,7 @@ export async function jump(configPath,filepath,line,column) {
   const relative=path.relative(config.root,filepath);
   if(relative.startsWith('..')||path.isAbsolute(relative))throw Error('This file is outside the configured Typst project');
   const target=await forward(config.output.replace(/\.pdf$/i,'.sync.json'),filepath,line,column);
+  if(target.superseded)return target;
   await new Promise((accept,reject)=>{
     const child=spawn(config.sumatra,viewerArgs(config,target),{stdio:'ignore',detached:true});
     child.once('error',reject);child.once('spawn',()=>{child.unref();accept();});
@@ -147,7 +162,7 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
       log({event:'start',file:position[0],line:position[1],column:position[2]});
       try {
         if(!args[1]) {position[2]=zedTaskColumn(position[0],position[1],position[2]);log({event:'normalized',file:position[0],line:position[1],column:position[2]});}
-        const target=await jump(args[0],...position);log({event:'sent',...target});console.log(JSON.stringify(target));}
+        const target=await jump(args[0],...position);log({event:target.superseded?'superseded':'sent',...target});console.log(JSON.stringify(target));}
       catch(e){log({event:'error',error:e.message});throw e;}
     }
     else if(command==='stop') {const m=read(args[0]);const r=await fetch(`http://127.0.0.1:${m.port}/shutdown`,{method:'POST',headers:{Authorization:`Bearer ${m.token}`}});if(!r.ok)throw Error('Shutdown rejected');console.log('Stopped');}

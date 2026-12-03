@@ -38,6 +38,16 @@ try {
  const m=read(meta);
  const unauth=await fetch(`http://127.0.0.1:${m.port}/resolve`,{method:'POST',body:JSON.stringify({id:alpha.id})});assert.equal(unauth.status,403);
  console.log('PASS unauthenticated request rejected');
+ const sendForward=payload=>fetch(`http://127.0.0.1:${m.port}/forward`,{method:'POST',headers:{Authorization:`Bearer ${m.token}`,'Content-Type':'application/json'},body:JSON.stringify(payload)}).then(r=>r.json());
+ const old={...a,requestId:'old',register:true};
+ const newer={...b,requestId:'new',register:true};
+ const pending=sendForward(old);
+ await sleep(50);
+ const latest=sendForward(newer);
+ assert.equal((await pending).superseded,true);
+ assert.equal((await latest).page_no,beta.page_no);
+ assert.equal((await sendForward({...old,register:false})).superseded,true);
+ console.log('PASS newest cursor wins; old retry cannot reclaim priority');
  const original=fs.readFileSync(config.input,'utf8');fs.writeFileSync(config.input,'\n\n'+original);
  await assert.rejects(resolve(meta,alpha.id));
  const afterSave=await forward(meta,config.input,7,1); assert.equal(afterSave.page_no,alpha.page_no);

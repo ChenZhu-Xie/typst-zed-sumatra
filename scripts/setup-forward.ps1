@@ -25,7 +25,7 @@ $tasks += [ordered]@{
   shell=@{ with_arguments=@{ program=(Join-Path $env:SystemRoot 'System32\cmd.exe'); args=@('/d') } }
   reveal='never'
   hide='on_success'
-  allow_concurrent_runs=$false
+  allow_concurrent_runs=$true
 }
 ConvertTo-Json -InputObject $tasks -Depth 20 | Set-Content -LiteralPath $tasksPath -Encoding utf8
 $keymapPath = Join-Path $zedDir 'keymap.json'
