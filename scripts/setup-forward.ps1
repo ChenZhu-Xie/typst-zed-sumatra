@@ -22,19 +22,24 @@ $tasks += [ordered]@{
   args=@((Join-Path $repo 'src/cli.mjs'),'jump',$configPath)
   cwd=$repo
   save='current'
-  reveal='never'
+  reveal='no_focus'
   hide='on_success'
   allow_concurrent_runs=$false
 }
 ConvertTo-Json -InputObject $tasks -Depth 20 | Set-Content -LiteralPath $tasksPath -Encoding utf8
 $keymapPath = Join-Path $zedDir 'keymap.json'
 $original = [IO.File]::ReadAllText($keymapPath)
-if ($original.Contains($label)) { Write-Output 'Task updated; binding already exists'; exit }
+if ($original.Contains($label)) {
+  $updated = $original.Replace('Editor && language == Typst','Editor && (extension == typ || extension == typst)')
+  Copy-Item $keymapPath ($keymapPath+'.'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'.bak')
+  [IO.File]::WriteAllText($keymapPath,$updated,[Text.UTF8Encoding]::new($false))
+  Write-Output 'Task and existing binding updated'; exit
+}
 Copy-Item $keymapPath ($keymapPath+'.'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'.bak')
 $addition = @'
 ,
   {
-    "context": "Editor && language == Typst",
+    "context": "Editor && (extension == typ || extension == typst)",
     "bindings": {
       "ctrl-s": ["task::Spawn", {"task_name": "Typst / Sumatra: save and jump"}]
     }

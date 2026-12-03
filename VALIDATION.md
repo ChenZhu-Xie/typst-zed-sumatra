@@ -19,3 +19,5 @@
 小型样例连续 20 次查询（不含 GUI）：中位 2.86ms，最大 18.73ms，最小 2.04ms。测量包括客户端 HTTP 调用、根目录指纹校验、Tinymist 查询；不代表真实鼠标双击到 Zed 显示完成的端到端延迟，也不代表长论文性能。
 
 尚需人工验收：真实 SumatraPDF 3.6.1 双击手势到 Zed 的最终界面定位、各种中文正文/数学/生成内容、连续快速保存、超长项目性能。现有自动测试使用真实 SyncTeX 解析器，但没有模拟 Sumatra 鼠标操作。
+
+快捷键修复：Zed 1.30.2 的 Editor key context 提供 extension，不提供 language。绑定改为 Editor && (extension == typ || extension == typst)，安装脚本会迁移旧绑定。使用 ZED_FILE/ZED_ROW/ZED_COLUMN 环境变量调用任务入口，已返回模板第 11 页；实际按键仍需人工确认。失败任务现在显示终端且不抢焦点，成功自动隐藏。
