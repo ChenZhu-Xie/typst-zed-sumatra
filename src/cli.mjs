@@ -183,11 +183,36 @@ export async function ensureWatch(configPath) {
   }
   throw Error('Timed out waiting for the source mapping bridge');
 }
+// One Node process handles routing, watcher readiness and cursor lookup.
+// Invoked directly as Zed's task host; no shell command is evaluated here.
+export async function saveJump(configPath, fallbackPath) {
+  const file=process.env.ZED_FILE;
+  if(!file)throw Error('ZED_FILE is required for save-and-search');
+  const config=read(configPath), relative=path.relative(config.root,path.resolve(file));
+  const outside=relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative);
+  if(outside) {
+    if(!fallbackPath)throw Error('The active file is outside the configured project');
+    configPath=fallbackPath;
+  }
+  await ensureWatch(configPath);
+  return jump(configPath,file,Number(process.env.ZED_ROW),
+    zedTaskColumn(file,process.env.ZED_ROW,process.env.ZED_COLUMN));
+}
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   const [command,...args]=process.argv.slice(2);
   try {
     if(command==='watch')await watch(read(args[0]));
     else if(command==='ensure')console.log(JSON.stringify(await ensureWatch(args[0])));
+    else if(command==='save-jump') {
+      const logPath=path.join(here,'../.runtime/forward.log');
+      fs.mkdirSync(path.dirname(logPath),{recursive:true});
+      const started=Date.now();
+      try {
+        const target=await saveJump(args[0],args[1]);
+        fs.appendFileSync(logPath,JSON.stringify({time:new Date().toISOString(),event:'save-jump',milliseconds:Date.now()-started,...target})+'\n');
+        console.log(JSON.stringify(target));
+      }catch(e){fs.appendFileSync(logPath,JSON.stringify({time:new Date().toISOString(),event:'error',error:e.message})+'\n');throw e;}
+    }
     else if(command==='resolve'||command==='open')console.log(JSON.stringify(await resolve(args[0],args[1],command==='open')));
     else if(command==='jump') {
       const position=[args[1]||process.env.ZED_FILE,args[2]||process.env.ZED_ROW,args[3]||process.env.ZED_COLUMN];

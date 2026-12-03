@@ -10,6 +10,8 @@ Windows 本地 Typst 反向跳转桥接：在 SumatraPDF 双击文字，打开 Z
 
 `node src/cli.mjs ensure CONFIG` 在 watcher 未运行时启动隐藏进程，等待映射就绪；已运行则复用。其日志在输出 PDF 旁的 `.watch.log` / `.watch-error.log`。`stop` 命令仍按下文使用。
 
+当前 Ctrl+S 热路径使用 `save-jump CONFIG FALLBACK_CONFIG`，在一个 Node 进程中完成项目路由、ensure 和光标查询。Zed task 的 `shell.with_arguments.program` 直接指定 `node.exe`，固定参数为本 CLI、`save-jump`、样本配置与旧项目配置；任务 `command` 仅作显示标记。Zed 附加的 `-C` 等 shell 参数位于脚本参数末尾，本 CLI 不解释或执行它们，因此不会额外启动 PowerShell/cmd.exe。任务使用 `save: current`、`reveal: never`、`hide: on_success`。失败详情在 `.runtime/forward.log`，也可手动查看任务终端。
+
 若输出位于源工程内部，配置 `ignorePaths`（相对 `root`）排除整个生成目录，例如 `["migration-section/build", "migration-pilot/build"]`。否则 JSON 记录索引的写入会改变源指纹，反复触发编译。排除目录不能存放待编辑的正文源文件。
 
 当前样本通过 `modern-nju-thesis/scripts/zed-save-open.ps1` 连接保存、ensure、光标正向查询与 Sumatra 正向搜索。对应 PDF 同目录必须同时存在 `.synctex`、`.sync.json` 和 `.records.local.json`；单独打开普通 PDF 无法反查源码。专用 Sumatra profile 的反向命令仍是本仓库的 `InverseSearch.exe`。
