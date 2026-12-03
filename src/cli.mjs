@@ -1,0 +1,101 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {spawn} from 'node:child_process';
+import {run,sleep,fingerprint,syncMap,zedArgs} from './core.mjs';
+import {Mapper} from './mapper.mjs';
+const here=path.dirname(fileURLToPath(import.meta.url));
+const read=p=>JSON.parse(fs.readFileSync(p,'utf8').replace(/^\uFEFF/,''));
+export async function watch(config) {
+  for(const key of ['root','input','output','tinymist','python','pdftotext','zed'])if(!config[key])throw Error(`Missing config: ${key}`);
+  for(const key of ['root','input','output'])config[key]=path.resolve(config[key]);
+  if(!config.output.toLowerCase().endsWith('.pdf'))throw Error('Output must end in .pdf');
+  const version=(await run(config.tinymist,['--version'],{windowsHide:true})).stdout;
+  if(!version.includes('v0.14.20'))throw Error('Phase 1 requires Tinymist v0.14.20');
+  fs.mkdirSync(path.dirname(config.output),{recursive:true});
+  const meta=config.output.replace(/\.pdf$/i,'.sync.json');
+  const lock=meta+'.lock';
+  let fd;
+  try {fd=fs.openSync(lock,'wx');}catch{throw Error(`Another bridge owns this output, or stale lock exists: ${lock}`);}
+  fs.writeSync(fd,String(process.pid));fs.closeSync(fd);
+  const token=crypto.randomBytes(32).toString('hex');
+  let mapper=null, records=new Map(), ready=false, building=false, lastHash='', error=null, next=1, queue=Promise.resolve(), stopping=false;
+  // Persist the counter: cached viewer records from previous generations must never resolve to new text.
+  if(fs.existsSync(meta)){try{next=read(meta).nextRecord||1;}catch{}}
+  let metadata;
+  const saveMeta=()=>fs.writeFileSync(meta,JSON.stringify({...metadata,nextRecord:next},null,2));
+  const check=()=>{if(!ready||building)throw Error(error||'PDF/source map is not ready');if(fingerprint(config.root)!==lastHash)throw Error('Source changed; save and wait for rebuild');};
+  const server=http.createServer(async(req,res)=>{
+    res.setHeader('Content-Type','application/json');
+    const reply=(status,value)=>{res.writeHead(status);res.end(JSON.stringify(value));};
+    if(req.headers.authorization!==`Bearer ${token}`)return reply(403,{error:'Unauthorized'});
+    if(req.method==='POST'&&req.url==='/shutdown'){reply(200,{stopped:true});setTimeout(()=>stop(),20);return;}
+    if(req.method==='GET'&&req.url==='/status')return reply(200,{ready,building,error,records:records.size,pdf:config.output});
+    if(req.method!=='POST'||req.url!=='/resolve')return reply(404,{error:'Not found'});
+    try {
+      let body='';for await(const chunk of req){body+=chunk;if(body.length>2048)throw Error('Request too large');}
+      const {id}=JSON.parse(body);
+      if(!Number.isSafeInteger(id)||id<1)throw Error('Invalid record');
+      const task=queue.then(async()=>{
+        check(); const point=records.get(id);if(!point)throw Error('Stale PDF record; reload PDF and retry');
+        const active=mapper;
+        const result=await active.query(point);
+        check();if(active!==mapper)throw Error('PDF generation changed');
+        if(!result)throw Error('This PDF position has no source span');
+        // CLI expects UTF-8 filesystem paths; Tinymist reports absolute native paths.
+        zedArgs(result);return result;
+      });
+      queue=task.catch(()=>{});
+      reply(200,await task);
+    }catch(e){reply(409,{error:e.message});}
+  });
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+  metadata={version:1,port:server.address().port,token,zed:config.zed,pid:process.pid};saveMeta();
+  async function build(hash) {
+    building=true;ready=false;error=null;mapper?.close();mapper=null;
+    const stage=config.output+'.building.pdf';
+    try {
+      await run(config.tinymist,['compile','--root',config.root,...(config.fontPaths||[]).flatMap(p=>['--font-path',p]),config.input,stage],{windowsHide:true,maxBuffer:8*1024*1024,timeout:120000});
+      const {stdout}=await run(config.python,[path.join(here,'extract.py'),config.pdftotext,stage],{windowsHide:true,maxBuffer:64*1024*1024,timeout:60000});
+      const map=syncMap(JSON.parse(stdout),meta,next);
+      mapper=new Mapper();await mapper.start(config);
+      if(fingerprint(config.root)!==hash)throw Error('Files changed during build; retrying');
+      next=map.next;saveMeta();
+      fs.copyFileSync(stage,config.output);
+      const sync=config.output.replace(/\.pdf$/i,'.synctex');
+      // Sumatra tracks SyncTeX changes at second precision.
+      if(fs.existsSync(sync)){const old=fs.statSync(sync).mtimeMs;await sleep(Math.max(0,Math.floor(old/1000)*1000+1005-Date.now()));}
+      fs.writeFileSync(sync,map.text);
+      if(fingerprint(config.root)!==hash)throw Error('Files changed before publication; retrying');
+      records=new Map(map.records.map(p=>[p.id,p]));
+      fs.writeFileSync(config.output.replace(/\.pdf$/i,'.records.local.json'),JSON.stringify(map.records,null,2));
+      lastHash=hash;ready=true;console.log(`READY ${config.output} (${records.size} text boxes)`);
+    }catch(e){error=e.message;mapper?.close();mapper=null;console.error(`BUILD ERROR: ${error}`);lastHash=hash;}
+    finally{building=false;try{fs.unlinkSync(stage);}catch{}}
+  }
+  const stop=()=>{stopping=true;ready=false;mapper?.close();server.close();try{fs.unlinkSync(lock);}catch{};};
+  process.once('SIGINT',stop);process.once('SIGTERM',stop);
+  try {
+    console.log(`Bridge metadata: ${meta}`);
+    while(!stopping){const hash=fingerprint(config.root);if(hash!==lastHash)await build(hash);await sleep(600);}
+  }finally{stop();}
+}
+export async function resolve(meta,id,open=false) {
+  const config=read(meta);
+  const response=await fetch(`http://127.0.0.1:${config.port}/resolve`,{method:'POST',headers:{Authorization:`Bearer ${config.token}`,'Content-Type':'application/json'},body:JSON.stringify({id:Number(id)}),signal:AbortSignal.timeout(10000)});
+  const target=await response.json();if(!response.ok)throw Error(target.error);
+  const args=zedArgs(target);
+  if(open)await new Promise((accept,reject)=>{const child=spawn(config.zed,args,{windowsHide:true,stdio:'ignore',detached:true});child.once('error',reject);child.once('spawn',()=>{child.unref();accept();});});
+  return target;
+}
+if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+  const [command,...args]=process.argv.slice(2);
+  try {
+    if(command==='watch')await watch(read(args[0]));
+    else if(command==='resolve'||command==='open')console.log(JSON.stringify(await resolve(args[0],args[1],command==='open')));
+    else if(command==='stop') {const m=read(args[0]);const r=await fetch(`http://127.0.0.1:${m.port}/shutdown`,{method:'POST',headers:{Authorization:`Bearer ${m.token}`}});if(!r.ok)throw Error('Shutdown rejected');console.log('Stopped');}
+    else throw Error('Usage: node src/cli.mjs watch CONFIG | resolve META RECORD | open META RECORD');
+  }catch(e){console.error(e.message);process.exitCode=1;}
+}

@@ -1,0 +1,100 @@
+# typst-zed-sumatra
+
+Windows 本地 Typst 反向跳转桥接：在 SumatraPDF 双击文字，打开 Zed 中对应的 `.typ` 文件、行和列。
+
+第一阶段原型，无需 WSL 或浏览器。当前实现保存后重新编译、PDF 自动刷新、跨文件源码定位；正向跳转尚未实现。
+
+## 快速开始
+
+依赖 Windows x64、Node.js 22+、Python 3、Poppler 的 `pdftotext`、Zed、SumatraPDF。测试还需要 TeX Live 的 `synctex` 命令。不需要 npm 安装依赖。
+
+```powershell
+pwsh -NoProfile -File scripts/setup.ps1
+node src/cli.mjs watch demo.local.json
+```
+
+setup 会下载并校验 Tinymist 0.14.20（内嵌 Typst 0.14.2），用系统 .NET Framework C# 编译器构建隐藏窗口启动器，生成本机配置。依赖程序必须在 PATH，或通过 setup 的 `-Python`、`-PdfToText`、`-Zed` 指定路径。
+
+等终端出现 `READY` 后，在专用 SumatraPDF 中打开 `.runtime/demo/main.pdf`。双击 `AlphaMarker` 应跳到 `examples/main.typ` 第 5 行；双击 `BetaMarker` 应跳到 `examples/章节 空格.typ` 第 1 行。
+
+配置独立 Sumatra profile（先关闭该分身）：
+
+```powershell
+pwsh -NoProfile -File scripts/setup.ps1 -SumatraProfile "$env:LOCALAPPDATA\SumatraPDF-Zed-1\profile"
+```
+
+脚本备份指定 profile 的设置到 `.runtime`，仅修改其中的自动刷新与反向搜索命令。不修改默认 PDF 文件关联。使用此前创建的“SumatraPDF 分身1号（Zed）”快捷方式打开输出 PDF。
+
+关闭：在 watcher 终端按 Ctrl+C，或从另一个终端执行：
+
+```powershell
+node src/cli.mjs stop .runtime/demo/main.sync.json
+```
+
+意外终止留下 `.sync.json.lock` 时，先确认其中 PID 的桥接进程已经退出，再手动删除该 lock。它用于防止两个 watcher 同时覆盖同一份 PDF。
+
+## 自己的项目
+
+复制 `demo.local.json` 为 `thesis.local.json`，编辑：
+
+```json
+{
+  "root": "D:/your-project",
+  "input": "D:/your-project/template/thesis.typ",
+  "output": "D:/typst-zed-sumatra/.runtime/thesis/thesis.pdf",
+  "tinymist": "D:/typst-zed-sumatra/.tools/tinymist.exe",
+  "python": "C:/path/python.exe",
+  "pdftotext": "C:/path/pdftotext.exe",
+  "zed": "C:/path/Zed.exe",
+  "fontPaths": ["D:/your-project/fonts"]
+}
+```
+
+运行 `node src/cli.mjs watch thesis.local.json`。本机已生成南京大学模板对应配置；它是 gitignore 中的机器专属文件。
+
+输出请放在桥接仓库 `.runtime` 中或项目根目录以外。桥接程序管理这份 PDF；Zed Tinymist 如需导出 PDF，请使用另一输出路径，避免两个编译器竞争。保存 `.typ` 后 watcher 会检测变化；尚未保存的 Zed buffer 不在桥接的检查范围内。
+
+## 原理和边界
+
+1. 同一个固定版本 Tinymist 分别编译 PDF 和提供源码位置查询，使用相同根目录、字体路径。
+2. Poppler 提取 PDF 文字矩形，生成带唯一记录号的 SyncTeX 适配文件。
+3. SumatraPDF 双击返回记录号；C# 启动器调用 Node 客户端，访问仅监听 localhost、带随机 token 的常驻服务。
+4. 服务把页码/坐标发给 Tinymist，再用参数数组调用 Zed 的 `文件:行:列` CLI。
+
+这份 SyncTeX 记录的是桥接坐标索引，不能直接使用通用 `zed "%f:%l"` 命令；必须经本项目启动器解析。
+
+- 只保证有源码 span 的文字；自动页码、生成内容、图形、空白点击可能没有结果。当前遇到这种情况会报告错误，不猜测附近行。
+- 源文件内容改变、编译失败、旧 PDF 记录、mapper 断线均拒绝跳转。修复编译错误并保存后自动恢复。
+- 仅支持根目录内普通文件的变化检测；跳过符号链接、`.git`、`.tools`、`.runtime`、`node_modules` 及生成 PDF/同步文件。根目录外字体或包变化需要重启。
+- 当前每 600ms 对源目录计算内容指纹；大项目和大量图片可能开销明显。每次更新都会重启 mapper，不是低延迟增量方案。
+- PDF 和 SyncTeX 不是单文件事务；短暂更新窗口内跳转会被拒绝，旧记录号不会映射到新文本。
+- 列号来自当前固定版本 Tinymist 的位置协议，复杂 Unicode、生成文本仍需更多实测。
+- token、机器路径、日志、生成 PDF 和下载的二进制均在忽略规则内，不要提交 `.runtime` 或 `*.local.json`。
+
+## 验证
+
+```powershell
+just test
+just integration
+```
+
+也可直接运行 `npm test`、`npm run integration`。集成测试使用真实 Tinymist、Poppler、SyncTeX，验证主文件、含中文/空格的 include 文件、改行后的定位、过期记录拒绝、编译失败与恢复、未授权请求。测试样本保留在 `.runtime/integration-*`。
+
+阶段一自动化验收不等于已验证所有 PDF 点击位置。完整 GUI 验收：保持 watcher READY，在分身打开 PDF，双击两个 Marker；修改文件并保存，等重新 READY 后重复。
+
+## 性能目标
+
+暖状态点击至编辑器响应以 500ms 左右为目标，超过 1 秒排查；这是体验目标而非保证。查坐标、每次启动 Node、Zed 激活、冷编译分别计时。优化优先级是 C# 直接访问常驻服务和增量 mapper，之后才考虑更换桥接语言。
+
+## 后续阶段
+
+- C# 常驻服务客户端，消除每次点击的 Node 冷启动。
+- 保存后的增量更新、依赖文件监控、中文/数学/重复内容准确性测试。
+- Zed 正向跳转任务、项目主文件固定和安装/卸载命令。
+- 用自动化 GUI 测试覆盖不同 SumatraPDF 版本。
+
+## 参考与实现来源
+
+独立实现的 Windows/Zed 原型，参考 [typst-sumatra-wsl](https://github.com/wei-yuhang/typst-sumatra-wsl) 的坐标 SyncTeX 适配思路及 Tinymist 协议使用方式；没有引入该仓库源文件。该项目面向 VS Code/WSL，本项目面向 Windows/Zed。
+
+上游：[Tinymist](https://github.com/Myriad-Dreamin/tinymist)、[SumatraPDF 命令行](https://www.sumatrapdfreader.org/docs/Command-line-arguments)、[Zed CLI](https://zed.dev/docs/reference/cli)。Tinymist 二进制通过上游 Release 获取，不纳入本仓库分发。

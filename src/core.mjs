@@ -1,0 +1,45 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+export const run = promisify(execFile);
+export const sleep = ms => new Promise(r => setTimeout(r, ms));
+export function fingerprint(root) {
+  const hash = crypto.createHash('sha256');
+  function walk(dir) {
+    for (const e of fs.readdirSync(dir, {withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))) {
+      if (e.isSymbolicLink() || ['.git','.tools','.runtime','node_modules'].includes(e.name)) continue;
+      const file = path.join(dir,e.name);
+      if (e.isDirectory()) walk(file);
+      else if (!/\.(pdf|synctex|gz|log)$|\.sync\.json$/.test(e.name)) {
+        hash.update(path.relative(root,file)); hash.update(fs.readFileSync(file));
+      }
+    }
+  }
+  walk(root); return hash.digest('hex');
+}
+export function syncMap(pages, metadata, base = 1) {
+  const unit = n => Math.round(n * 65536 * 72.27 / 72);
+  const lines = ['SyncTeX Version:1',`Input:1:${metadata}`,'Output:pdf','Magnification:1000','Unit:1','X Offset:0','Y Offset:0','Content:'];
+  const records = [];
+  for (let p = 0; p < pages.length; p++) {
+    const page = pages[p];
+    lines.push(`{${p+1}`,`[1,${base}:0,${unit(page.height)}:${unit(page.width)},${unit(page.height)},0`);
+    for (const word of page.words) {
+      const id = base++;
+      if (id > 2000000000) throw Error('SyncTeX record range exhausted; restart viewer and bridge');
+      const [x0,y0,x1,y1] = word.box;
+      records.push({id,page_no:p+1,x:(x0+x1)/2,y:(y0+y1)/2,text:word.text});
+      const x=unit(x0), y=unit(y1), w=unit(x1-x0), h=unit(y1-y0);
+      lines.push(`(1,${id}:${x},${y}:${w},${h},0`,`x1,${id}:${x},${y}`,`x1,${id}:${x+w},${y}`,')');
+    }
+    lines.push(']',`}${p+1}`);
+  }
+  lines.push('Postamble:',`Count:${lines.length}`,'Post scriptum:');
+  return {text:lines.join('\n')+'\n',records,next:base};
+}
+export function zedArgs(target) {
+  if (!path.isAbsolute(target.filepath) || !Number.isInteger(target.line) || target.line < 1 || !Number.isInteger(target.column) || target.column < 1) throw Error('Invalid source position');
+  return [`${target.filepath}:${target.line}:${target.column}`];
+}

@@ -1,0 +1,8 @@
+.tools/
+.runtime/
+*.local.json
+*.pdf
+*.synctex
+*.synctex.gz
+*.sync.json
+*.log

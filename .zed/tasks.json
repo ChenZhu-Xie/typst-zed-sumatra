@@ -1,0 +1,5 @@
+[
+  {"label":"Typst / Sumatra: demo watcher","command":"node","args":["src/cli.mjs","watch","demo.local.json"],"cwd":"$ZED_WORKTREE_ROOT","allow_concurrent_runs":false,"reveal":"always"},
+  {"label":"Typst / Sumatra: thesis watcher (local config)","command":"node","args":["src/cli.mjs","watch","thesis.local.json"],"cwd":"$ZED_WORKTREE_ROOT","allow_concurrent_runs":false,"reveal":"always"},
+  {"label":"Typst / Sumatra: open thesis PDF","command":"pwsh","args":["-NoProfile","-File","scripts/open-pdf.ps1","-Config","thesis.local.json"],"cwd":"$ZED_WORKTREE_ROOT","reveal":"never"}
+]
