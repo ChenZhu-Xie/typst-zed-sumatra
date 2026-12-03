@@ -4,7 +4,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
-import {run,sleep,fingerprint,syncMap,zedArgs} from './core.mjs';
+import {run,sleep,fingerprint,syncMap,zedArgs,zedTaskColumn} from './core.mjs';
 import {Mapper} from './mapper.mjs';
 const here=path.dirname(fileURLToPath(import.meta.url));
 const read=p=>JSON.parse(fs.readFileSync(p,'utf8').replace(/^\uFEFF/,''));
@@ -112,7 +112,7 @@ export async function forward(meta,filepath,line,column) {
     const response=await fetch(`http://127.0.0.1:${m.port}/forward`,{method:'POST',headers:{Authorization:`Bearer ${m.token}`,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(10000)});
     const target=await response.json();
     if(response.ok)return target;
-    if(!/not ready|Source changed|generation changed|Mapper stopped/.test(target.error))throw Error(target.error);
+    if(!/not ready|Source changed|generation changed|Mapper stopped|Files changed.*retrying/.test(target.error))throw Error(target.error);
     await sleep(200);
   }
   throw Error('Timed out waiting for saved source to compile');
@@ -140,7 +140,16 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
   try {
     if(command==='watch')await watch(read(args[0]));
     else if(command==='resolve'||command==='open')console.log(JSON.stringify(await resolve(args[0],args[1],command==='open')));
-    else if(command==='jump')console.log(JSON.stringify(await jump(args[0],args[1]||process.env.ZED_FILE,args[2]||process.env.ZED_ROW,args[3]||process.env.ZED_COLUMN)));
+    else if(command==='jump') {
+      const position=[args[1]||process.env.ZED_FILE,args[2]||process.env.ZED_ROW,args[3]||process.env.ZED_COLUMN];
+      const logPath=path.join(here,'../.runtime/forward.log');
+      const log=entry=>{fs.mkdirSync(path.dirname(logPath),{recursive:true});fs.appendFileSync(logPath,JSON.stringify({time:new Date().toISOString(),...entry})+'\n');};
+      log({event:'start',file:position[0],line:position[1],column:position[2]});
+      try {
+        if(!args[1]) {position[2]=zedTaskColumn(position[0],position[1],position[2]);log({event:'normalized',file:position[0],line:position[1],column:position[2]});}
+        const target=await jump(args[0],...position);log({event:'sent',...target});console.log(JSON.stringify(target));}
+      catch(e){log({event:'error',error:e.message});throw e;}
+    }
     else if(command==='stop') {const m=read(args[0]);const r=await fetch(`http://127.0.0.1:${m.port}/shutdown`,{method:'POST',headers:{Authorization:`Bearer ${m.token}`}});if(!r.ok)throw Error('Shutdown rejected');console.log('Stopped');}
     else throw Error('Usage: node src/cli.mjs watch CONFIG | resolve META RECORD | open META RECORD');
   }catch(e){console.error(e.message);process.exitCode=1;}

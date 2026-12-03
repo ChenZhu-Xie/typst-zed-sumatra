@@ -43,3 +43,19 @@ export function zedArgs(target) {
   if (!path.isAbsolute(target.filepath) || !Number.isInteger(target.line) || target.line < 1 || !Number.isInteger(target.column) || target.column < 1) throw Error('Invalid source position');
   return [`${target.filepath}:${target.line}:${target.column}`];
 }
+
+// Zed task Point columns count UTF-8 bytes; the preview source request counts characters.
+export function zedTaskColumn(filepath,line,column) {
+  const row=Number(line), byteColumn=Number(column);
+  if(!Number.isSafeInteger(row)||row<1||!Number.isSafeInteger(byteColumn)||byteColumn<1)throw Error('Invalid Zed cursor position');
+  const text=fs.readFileSync(filepath,'utf8').split(/\r?\n/)[row-1];
+  if(text===undefined)throw Error('Zed cursor line is outside the saved file');
+  let bytes=0, characters=0;
+  for(const character of text) {
+    const width=Buffer.byteLength(character);
+    if(bytes+width>byteColumn-1)break;
+    bytes+=width;characters++;
+  }
+  if(byteColumn-1>Buffer.byteLength(text))throw Error('Zed cursor column is outside the saved line');
+  return characters+1;
+}

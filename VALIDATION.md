@@ -23,3 +23,5 @@
 快捷键修复：Zed 1.30.2 的 Editor key context 提供 extension，不提供 language。绑定改为 Editor && (extension == typ || extension == typst)，安装脚本会迁移旧绑定。使用 ZED_FILE/ZED_ROW/ZED_COLUMN 环境变量调用任务入口，已返回模板第 11 页；实际按键仍需人工确认。失败任务现在显示终端且不抢焦点，成功自动隐藏。
 
 启动链优化：运行时改为 cmd.exe /d → Node → 桥接 → Sumatra，终端不自动展开。通过 cmd 调用真实模板正向定位返回第 11 页，未修改源码时耗时约 153ms（不含 GUI 渲染）。
+
+中文正文修复：实际 Zed 请求 thesis.typ:174:46 中列号为 UTF-8 字节位置；转换为第 16 字符列后返回 PDF 第 12 页。用户修改正文并按 Ctrl+S，已确认成功跳转。新增中文列号转换和编译期间再次变化的重试测试，4 个单元测试通过；真实编译集成通过。隐藏任务的开始/转换/结果或错误写入 .runtime/forward.log（不记录令牌或正文）。

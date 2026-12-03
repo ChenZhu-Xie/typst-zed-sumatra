@@ -124,3 +124,5 @@ just integration
 上游：[Tinymist](https://github.com/Myriad-Dreamin/tinymist)、[SumatraPDF 命令行](https://www.sumatrapdfreader.org/docs/Command-line-arguments)、[Zed CLI](https://zed.dev/docs/reference/cli)。Tinymist 二进制通过上游 Release 获取，不纳入本仓库分发。
 
 保存跳转任务显式使用 Windows cmd.exe /d，禁用 AutoRun，不经过 PowerShell 或其 profile；任务终端设为 reveal: never，不自动展开。一次性安装脚本仍使用 PowerShell，它不参与按键跳转。
+
+Zed 任务的 ZED_COLUMN 是 UTF-8 字节列，任务入口会转换为预览协议字符列；手动 jump 参数仍使用从 1 开始的字符列。隐藏任务诊断见 .runtime/forward.log。保存期间再次修改导致编译重试时，客户端会继续等待。
