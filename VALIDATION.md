@@ -21,3 +21,5 @@
 尚需人工验收：真实 SumatraPDF 3.6.1 双击手势到 Zed 的最终界面定位、各种中文正文/数学/生成内容、连续快速保存、超长项目性能。现有自动测试使用真实 SyncTeX 解析器，但没有模拟 Sumatra 鼠标操作。
 
 快捷键修复：Zed 1.30.2 的 Editor key context 提供 extension，不提供 language。绑定改为 Editor && (extension == typ || extension == typst)，安装脚本会迁移旧绑定。使用 ZED_FILE/ZED_ROW/ZED_COLUMN 环境变量调用任务入口，已返回模板第 11 页；实际按键仍需人工确认。失败任务现在显示终端且不抢焦点，成功自动隐藏。
+
+启动链优化：运行时改为 cmd.exe /d → Node → 桥接 → Sumatra，终端不自动展开。通过 cmd 调用真实模板正向定位返回第 11 页，未修改源码时耗时约 153ms（不含 GUI 渲染）。

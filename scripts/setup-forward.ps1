@@ -22,7 +22,8 @@ $tasks += [ordered]@{
   args=@((Join-Path $repo 'src/cli.mjs'),'jump',$configPath)
   cwd=$repo
   save='current'
-  reveal='no_focus'
+  shell=@{ with_arguments=@{ program=(Join-Path $env:SystemRoot 'System32\cmd.exe'); args=@('/d') } }
+  reveal='never'
   hide='on_success'
   allow_concurrent_runs=$false
 }

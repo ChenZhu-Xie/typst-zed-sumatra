@@ -64,7 +64,7 @@ pwsh -NoProfile -File scripts/setup-forward.ps1 -Config thesis.local.json
 
 脚本备份并更新 Zed 全局 tasks.json/keymap.json，为 Typst 编辑器绑定 Ctrl+S：先保存当前 buffer，再等待 watcher 编译完成，定位 PDF。Normal/Insert 模式共用此绑定。`:w` 继续只保存。其他语言保留原保存绑定。全局任务当前只对应所选配置的一个项目；项目外 Typst 文件仍会先保存，但跳转会报告不属于当前项目。再次运行脚本可切换配置。
 
-将光标放在实际排版的正文文字上再按 Ctrl+S。注释、空白、未排版代码和部分生成内容可能没有定位结果；此时保存仍完成，任务终端显示错误。任务不会启动 watcher，需先按快速开始运行它。其他未保存的 include 文件需分别保存。
+将光标放在实际排版的正文文字上再按 Ctrl+S。注释、空白、未排版代码和部分生成内容可能没有定位结果；此时保存仍完成，可在任务终端查看错误。任务不会启动 watcher，需先按快速开始运行它。其他未保存的 include 文件需分别保存。
 
 也可手动调用（行列从 1 开始）：
 
@@ -122,3 +122,5 @@ just integration
 独立实现的 Windows/Zed 原型，参考 [typst-sumatra-wsl](https://github.com/wei-yuhang/typst-sumatra-wsl) 的坐标 SyncTeX 适配思路及 Tinymist 协议使用方式；没有引入该仓库源文件。该项目面向 VS Code/WSL，本项目面向 Windows/Zed。
 
 上游：[Tinymist](https://github.com/Myriad-Dreamin/tinymist)、[SumatraPDF 命令行](https://www.sumatrapdfreader.org/docs/Command-line-arguments)、[Zed CLI](https://zed.dev/docs/reference/cli)。Tinymist 二进制通过上游 Release 获取，不纳入本仓库分发。
+
+保存跳转任务显式使用 Windows cmd.exe /d，禁用 AutoRun，不经过 PowerShell 或其 profile；任务终端设为 reveal: never，不自动展开。一次性安装脚本仍使用 PowerShell，它不参与按键跳转。
