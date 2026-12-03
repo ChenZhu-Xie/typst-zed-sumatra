@@ -4,7 +4,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
-import {run,sleep,fingerprint,syncMap,zedArgs,zedTaskColumn} from './core.mjs';
+import {run,sleep,fingerprint,syncMap,zedArgs,zedTaskColumn,recordDistance} from './core.mjs';
 import {Mapper} from './mapper.mjs';
 const here=path.dirname(fileURLToPath(import.meta.url));
 const read=p=>JSON.parse(fs.readFileSync(p,'utf8').replace(/^\uFEFF/,''));
@@ -13,7 +13,8 @@ export async function watch(config) {
   for(const key of ['root','input','output'])config[key]=path.resolve(config[key]);
   if(!config.output.toLowerCase().endsWith('.pdf'))throw Error('Output must end in .pdf');
   const version=(await run(config.tinymist,['--version'],{windowsHide:true})).stdout;
-  if(!version.includes('v0.14.20'))throw Error('Phase 1 requires Tinymist v0.14.20');
+  if(!/v0\.(14\.20|15\.12)\b/.test(version))throw Error('Supported Tinymist versions: v0.14.20, v0.15.12');
+  const sourceFingerprint=()=>fingerprint(config.root,config.ignorePaths||[]);
   fs.mkdirSync(path.dirname(config.output),{recursive:true});
   const meta=config.output.replace(/\.pdf$/i,'.sync.json');
   const lock=meta+'.lock';
@@ -26,7 +27,7 @@ export async function watch(config) {
   if(fs.existsSync(meta)){try{next=read(meta).nextRecord||1;}catch{}}
   let metadata, latestForward=null, forwardAt=0;
   const saveMeta=()=>fs.writeFileSync(meta,JSON.stringify({...metadata,nextRecord:next},null,2));
-  const check=()=>{if(!ready||building)throw Error(error||'PDF/source map is not ready');if(fingerprint(config.root)!==lastHash)throw Error('Source changed; save and wait for rebuild');};
+  const check=()=>{if(!ready||building)throw Error(error||'PDF/source map is not ready');if(sourceFingerprint()!==lastHash)throw Error('Source changed; save and wait for rebuild');};
   const server=http.createServer(async(req,res)=>{
     res.setHeader('Content-Type','application/json');
     const reply=(status,value)=>{res.writeHead(status);res.end(JSON.stringify(value));};
@@ -60,8 +61,8 @@ export async function watch(config) {
         if(!result)throw Error('This PDF position has no source span');
         if(forward) {
           const candidates=[...records.values()].filter(p=>p.page_no===result.page_no);
-          candidates.sort((a,b)=>Math.hypot(a.x-result.x,a.y-result.y)-Math.hypot(b.x-result.x,b.y-result.y));
-          return {...result,id:candidates[0]&&Math.hypot(candidates[0].x-result.x,candidates[0].y-result.y)<60?candidates[0].id:undefined,pdf:config.output,metadata:meta};
+          candidates.sort((a,b)=>recordDistance(a,result)-recordDistance(b,result));
+          return {...result,id:candidates[0]&&recordDistance(candidates[0],result)<60?candidates[0].id:undefined,pdf:config.output,metadata:meta};
         }
         // CLI expects UTF-8 filesystem paths; Tinymist reports absolute native paths.
         zedArgs(result);return result;
@@ -80,29 +81,29 @@ export async function watch(config) {
       const {stdout}=await run(config.python,[path.join(here,'extract.py'),config.pdftotext,stage],{windowsHide:true,maxBuffer:64*1024*1024,timeout:60000});
       const map=syncMap(JSON.parse(stdout),meta,next);
       mapper=new Mapper();await mapper.start(config);
-      if(fingerprint(config.root)!==hash)throw Error('Files changed during build; retrying');
+      if(sourceFingerprint()!==hash)throw Error('Files changed during build; retrying');
       next=map.next;saveMeta();
       fs.copyFileSync(stage,config.output);
       const sync=config.output.replace(/\.pdf$/i,'.synctex');
       // Sumatra tracks SyncTeX changes at second precision.
       if(fs.existsSync(sync)){const old=fs.statSync(sync).mtimeMs;await sleep(Math.max(0,Math.floor(old/1000)*1000+1005-Date.now()));}
       fs.writeFileSync(sync,map.text);
-      if(fingerprint(config.root)!==hash)throw Error('Files changed before publication; retrying');
+      if(sourceFingerprint()!==hash)throw Error('Files changed before publication; retrying');
       records=new Map(map.records.map(p=>[p.id,p]));
       fs.writeFileSync(config.output.replace(/\.pdf$/i,'.records.local.json'),JSON.stringify(map.records,null,2));
       lastHash=hash;ready=true;console.log(`READY ${config.output} (${records.size} text boxes)`);
     }catch(e){error=e.message;mapper?.close();mapper=null;console.error(`BUILD ERROR: ${error}`);lastHash=hash;}
     finally{building=false;try{fs.unlinkSync(stage);}catch{}}
   }
-  const stop=()=>{stopping=true;ready=false;mapper?.close();server.close();try{fs.unlinkSync(lock);}catch{};};
+  const stop=()=>{stopping=true;ready=false;mapper?.close();server.close();try{if(fs.readFileSync(lock,'utf8')===String(process.pid))fs.unlinkSync(lock);}catch{};};
   process.once('SIGINT',stop);process.once('SIGTERM',stop);
   try {
     console.log(`Bridge metadata: ${meta}`);
     while(!stopping){
-      const hash=fingerprint(config.root);
+      const hash=sourceFingerprint();
       if(hash!==lastHash||mapper?.error){
         await sleep(250);
-        if(!stopping && fingerprint(config.root)===hash)await build(hash);
+        if(!stopping && sourceFingerprint()===hash)await build(hash);
       }
       await sleep(600);
     }
@@ -150,10 +151,43 @@ export async function jump(configPath,filepath,line,column) {
   });
   return target;
 }
+export async function ensureWatch(configPath) {
+  const config=read(configPath), meta=config.output.replace(/\.pdf$/i,'.sync.json'), lock=meta+'.lock';
+  let live=false, expectedPid;
+  if(fs.existsSync(lock)) {
+    const pid=Number(fs.readFileSync(lock,'utf8'));
+    if(!Number.isSafeInteger(pid)||pid<1)throw Error('Invalid bridge lock PID');
+    try {process.kill(pid,0);live=true;expectedPid=pid;}catch(e){if(e.code!=='ESRCH')throw e;fs.unlinkSync(lock);}
+  }
+  if(!live) {
+    fs.mkdirSync(path.dirname(meta),{recursive:true});
+    const out=fs.openSync(config.output.replace(/\.pdf$/i,'.watch.log'),'a');
+    const err=fs.openSync(config.output.replace(/\.pdf$/i,'.watch-error.log'),'a');
+    try {
+      const child=spawn(process.execPath,[fileURLToPath(import.meta.url),'watch',path.resolve(configPath)],
+        {cwd:path.dirname(fileURLToPath(import.meta.url)),windowsHide:true,detached:true,stdio:['ignore',out,err]});
+      await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});expectedPid=child.pid;child.unref();
+    } finally {fs.closeSync(out);fs.closeSync(err);}
+  }
+  const deadline=Date.now()+120000;
+  while(Date.now()<deadline) {
+    try {
+      const m=read(meta);
+      if(m.pid!==expectedPid){await sleep(100);continue;}
+      const response=await fetch(`http://127.0.0.1:${m.port}/status`,{headers:{Authorization:`Bearer ${m.token}`},signal:AbortSignal.timeout(2000)});
+      const state=await response.json();
+      if(response.ok&&state.ready)return state;
+      if(state.error)throw Object.assign(Error(state.error),{buildFailure:true});
+    }catch(e){if(e.buildFailure)throw e;}
+    await sleep(200);
+  }
+  throw Error('Timed out waiting for the source mapping bridge');
+}
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   const [command,...args]=process.argv.slice(2);
   try {
     if(command==='watch')await watch(read(args[0]));
+    else if(command==='ensure')console.log(JSON.stringify(await ensureWatch(args[0])));
     else if(command==='resolve'||command==='open')console.log(JSON.stringify(await resolve(args[0],args[1],command==='open')));
     else if(command==='jump') {
       const position=[args[1]||process.env.ZED_FILE,args[2]||process.env.ZED_ROW,args[3]||process.env.ZED_COLUMN];

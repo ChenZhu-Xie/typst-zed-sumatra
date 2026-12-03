@@ -4,6 +4,20 @@ Windows 本地 Typst 反向跳转桥接：在 SumatraPDF 双击文字，打开 Z
 
 原型，无需 WSL 或浏览器。支持保存后重新编译、PDF 自动刷新、跨文件反向定位，以及 Zed 保存后正向跳到 PDF。
 
+## 完整小节样本（Typst 0.15.1）
+
+桥接支持 Tinymist 0.14.20 和 0.15.12；后者内嵌 Typst 0.15.1，已用完整多极理论小节验证。PDF 编译和 preview 映射必须使用配置中的同一个 Tinymist，不能用独立 Typst 生成 PDF 后继续沿用旧映射。
+
+`node src/cli.mjs ensure CONFIG` 在 watcher 未运行时启动隐藏进程，等待映射就绪；已运行则复用。其日志在输出 PDF 旁的 `.watch.log` / `.watch-error.log`。`stop` 命令仍按下文使用。
+
+若输出位于源工程内部，配置 `ignorePaths`（相对 `root`）排除整个生成目录，例如 `["migration-section/build", "migration-pilot/build"]`。否则 JSON 记录索引的写入会改变源指纹，反复触发编译。排除目录不能存放待编辑的正文源文件。
+
+当前样本通过 `modern-nju-thesis/scripts/zed-save-open.ps1` 连接保存、ensure、光标正向查询与 Sumatra 正向搜索。对应 PDF 同目录必须同时存在 `.synctex`、`.sync.json` 和 `.records.local.json`；单独打开普通 PDF 无法反查源码。专用 Sumatra profile 的反向命令仍是本仓库的 `InverseSearch.exe`。
+
+中文整行文字块的正向目标按矩形距离选择，避免块中心离光标太远而误选附近公式。反查的粒度仍为 PDF 文字块：普通正文和脚注正文能返回源行及附近列；宏生成的字形可能指向函数定义，自动编号和“返回”文字可能没有源 span。这不等于任意生成字符的逐字精确映射。
+
+验证命令：`node test/integration.mjs section.local.json` 对新编译器运行隔离夹具；`node test/section-sync.mjs section.local.json` 对实际完整小节做只读验收，检查正文、公式正文、脚注，以及真实 SyncTeX 正反解析。机器配置不入库。
+
 ## 快速开始
 
 依赖 Windows x64、Node.js 22+、Python 3、Poppler 的 `pdftotext`、Zed、SumatraPDF。测试还需要 TeX Live 的 `synctex` 命令。不需要 npm 安装依赖。

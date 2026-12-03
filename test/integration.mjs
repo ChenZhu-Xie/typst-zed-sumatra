@@ -7,7 +7,7 @@ import {run,sleep} from '../src/core.mjs';
 import {resolve,forward,viewerArgs} from '../src/cli.mjs';
 const repo=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const read=p=>JSON.parse(fs.readFileSync(p,'utf8').replace(/^\uFEFF/,''));
-const config=read(path.join(repo,'demo.local.json'));
+const config=read(path.resolve(repo,process.argv[2]||'demo.local.json'));
 const dir=fs.mkdtempSync(path.join(repo,'.runtime','integration-'));
 config.root=path.join(dir,'source space');fs.cpSync(path.join(repo,'examples'),config.root,{recursive:true});
 config.input=path.join(config.root,'main.typ');config.output=path.join(dir,'output','main.pdf');
