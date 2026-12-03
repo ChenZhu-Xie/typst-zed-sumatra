@@ -33,17 +33,30 @@ export async function watch(config) {
     if(req.headers.authorization!==`Bearer ${token}`)return reply(403,{error:'Unauthorized'});
     if(req.method==='POST'&&req.url==='/shutdown'){reply(200,{stopped:true});setTimeout(()=>stop(),20);return;}
     if(req.method==='GET'&&req.url==='/status')return reply(200,{ready,building,error,records:records.size,pdf:config.output});
-    if(req.method!=='POST'||req.url!=='/resolve')return reply(404,{error:'Not found'});
+    if(req.method!=='POST'||!['/resolve','/forward'].includes(req.url))return reply(404,{error:'Not found'});
     try {
       let body='';for await(const chunk of req){body+=chunk;if(body.length>2048)throw Error('Request too large');}
-      const {id}=JSON.parse(body);
-      if(!Number.isSafeInteger(id)||id<1)throw Error('Invalid record');
+      const payload=JSON.parse(body), {id}=payload;
+      const forward=req.url==='/forward';
+      if(forward) { zedArgs(payload); if(!payload.filepath.endsWith('.typ'))throw Error('Expected a Typst file'); }
+      else if(!Number.isSafeInteger(id)||id<1)throw Error('Invalid record');
       const task=queue.then(async()=>{
-        check(); const point=records.get(id);if(!point)throw Error('Stale PDF record; reload PDF and retry');
+        check(); const point=forward?payload:records.get(id);if(!point)throw Error('Stale PDF record; reload PDF and retry');
         const active=mapper;
-        const result=await active.query(point);
+        // Tinymist v0.14.20 resolves the boundary before a line to the preceding newline.
+        // Move inside its first character when that line contains visible source text.
+        if(forward&&point.column===1) {
+          const text=fs.readFileSync(point.filepath,'utf8').split(/\r?\n/)[point.line-1];
+          if(text?.length)point.column=2;
+        }
+        const result=await active.query(point,forward?'forward':'inverse');
         check();if(active!==mapper)throw Error('PDF generation changed');
         if(!result)throw Error('This PDF position has no source span');
+        if(forward) {
+          const candidates=[...records.values()].filter(p=>p.page_no===result.page_no);
+          candidates.sort((a,b)=>Math.hypot(a.x-result.x,a.y-result.y)-Math.hypot(b.x-result.x,b.y-result.y));
+          return {...result,id:candidates[0]&&Math.hypot(candidates[0].x-result.x,candidates[0].y-result.y)<60?candidates[0].id:undefined,pdf:config.output,metadata:meta};
+        }
         // CLI expects UTF-8 filesystem paths; Tinymist reports absolute native paths.
         zedArgs(result);return result;
       });
@@ -79,7 +92,7 @@ export async function watch(config) {
   process.once('SIGINT',stop);process.once('SIGTERM',stop);
   try {
     console.log(`Bridge metadata: ${meta}`);
-    while(!stopping){const hash=fingerprint(config.root);if(hash!==lastHash)await build(hash);await sleep(600);}
+    while(!stopping){const hash=fingerprint(config.root);if(hash!==lastHash||mapper?.error)await build(hash);await sleep(600);}
   }finally{stop();}
 }
 export async function resolve(meta,id,open=false) {
@@ -90,11 +103,44 @@ export async function resolve(meta,id,open=false) {
   if(open)await new Promise((accept,reject)=>{const child=spawn(config.zed,args,{windowsHide:true,stdio:'ignore',detached:true});child.once('error',reject);child.once('spawn',()=>{child.unref();accept();});});
   return target;
 }
+export async function forward(meta,filepath,line,column) {
+  const payload={filepath:path.resolve(filepath),line:Number(line),column:Number(column)};
+  zedArgs(payload);
+  const deadline=Date.now()+120000;
+  while(Date.now()<deadline) {
+    const m=read(meta);
+    const response=await fetch(`http://127.0.0.1:${m.port}/forward`,{method:'POST',headers:{Authorization:`Bearer ${m.token}`,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(10000)});
+    const target=await response.json();
+    if(response.ok)return target;
+    if(!/not ready|Source changed|generation changed|Mapper stopped/.test(target.error))throw Error(target.error);
+    await sleep(200);
+  }
+  throw Error('Timed out waiting for saved source to compile');
+}
+export function viewerArgs(config,target) {
+  const args=['-appdata',config.sumatraProfile];
+  if(target.id)args.push('-forward-search',target.metadata,String(target.id),target.pdf);
+  else args.push('-page',String(target.page_no),'-scroll',`${Math.round(target.x)},${Math.round(target.y)}`,target.pdf);
+  return args;
+}
+export async function jump(configPath,filepath,line,column) {
+  const config=read(configPath);
+  if(!config.sumatra||!config.sumatraProfile)throw Error('Configure sumatra and sumatraProfile first');
+  const relative=path.relative(config.root,filepath);
+  if(relative.startsWith('..')||path.isAbsolute(relative))throw Error('This file is outside the configured Typst project');
+  const target=await forward(config.output.replace(/\.pdf$/i,'.sync.json'),filepath,line,column);
+  await new Promise((accept,reject)=>{
+    const child=spawn(config.sumatra,viewerArgs(config,target),{stdio:'ignore',detached:true});
+    child.once('error',reject);child.once('spawn',()=>{child.unref();accept();});
+  });
+  return target;
+}
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   const [command,...args]=process.argv.slice(2);
   try {
     if(command==='watch')await watch(read(args[0]));
     else if(command==='resolve'||command==='open')console.log(JSON.stringify(await resolve(args[0],args[1],command==='open')));
+    else if(command==='jump')console.log(JSON.stringify(await jump(args[0],args[1]||process.env.ZED_FILE,args[2]||process.env.ZED_ROW,args[3]||process.env.ZED_COLUMN)));
     else if(command==='stop') {const m=read(args[0]);const r=await fetch(`http://127.0.0.1:${m.port}/shutdown`,{method:'POST',headers:{Authorization:`Bearer ${m.token}`}});if(!r.ok)throw Error('Shutdown rejected');console.log('Stopped');}
     else throw Error('Usage: node src/cli.mjs watch CONFIG | resolve META RECORD | open META RECORD');
   }catch(e){console.error(e.message);process.exitCode=1;}

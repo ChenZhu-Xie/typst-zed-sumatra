@@ -23,11 +23,19 @@ export class Mapper {
     const check=()=>{if(this.error)throw this.error;if(Date.now()>deadline)throw Error('Mapper startup timed out');};
     while(!dataPort||!controlPort){check();await sleep(25);}
     this.data=new WebSocket(`ws://127.0.0.1:${dataPort}`);
+    this.data.binaryType='arraybuffer';
+    this.data.addEventListener('message',e=>{
+      const message=typeof e.data==='string'?e.data:new TextDecoder().decode(e.data);
+      if(message.startsWith('jump,')&&this.direction==='forward') {
+        const [page_no,x,y]=message.slice(5).split(',')[0].split(' ').map(Number);
+        if(Number.isInteger(page_no)&&page_no>0&&Number.isFinite(x)&&Number.isFinite(y))this.pending?.({page_no,x,y});
+      }
+    });
     this.control=new WebSocket(`ws://127.0.0.1:${controlPort}`);
     this.control.addEventListener('message',e=>{
       try {
         const msg=JSON.parse(e.data);
-        if(msg.event==='editorScrollTo') {
+        if(msg.event==='editorScrollTo'&&this.direction!=='forward') {
           const pos=msg.start||msg.end;
           this.pending?.({filepath:msg.filepath,line:pos[0]+1,column:pos[1]+1});
         }
@@ -41,15 +49,17 @@ export class Mapper {
     while(!this.ready||this.data.readyState!==1||this.control.readyState!==1){check();await sleep(25);}
   }
   fail(e){this.error=e;this.reject?.(e);}
-  query(point) {
+  query(point, direction='inverse') {
     if(this.error)return Promise.reject(this.error);
     if(this.pending)return Promise.reject(Error('Concurrent mapper query'));
+    this.direction=direction;
     return new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{this.fail(Error('Source lookup timed out'));this.close();},5000);
+      const timer=setTimeout(()=>{this.fail(Error(direction==='forward'?'No PDF position returned for this source location (lookup timed out)':'Source lookup timed out'));this.close();},5000);
       const finish=()=>{clearTimeout(timer);this.pending=null;this.reject=null;};
       this.pending=v=>{finish();resolve(v);};
       this.reject=e=>{finish();reject(e);};
-      this.data.send('src-point '+JSON.stringify({page_no:point.page_no,x:point.x,y:point.y}));
+      if(direction==='forward')this.control.send(JSON.stringify({event:'panelScrollTo',filepath:point.filepath,line:point.line-1,character:point.column-1}));
+      else this.data.send('src-point '+JSON.stringify({page_no:point.page_no,x:point.x,y:point.y}));
     });
   }
   close(){this.closed=true;this.reject?.(Error('Mapper stopped'));this.data?.close();this.control?.close();this.child?.kill();}

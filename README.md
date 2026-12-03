@@ -2,7 +2,7 @@
 
 Windows 本地 Typst 反向跳转桥接：在 SumatraPDF 双击文字，打开 Zed 中对应的 `.typ` 文件、行和列。
 
-第一阶段原型，无需 WSL 或浏览器。当前实现保存后重新编译、PDF 自动刷新、跨文件源码定位；正向跳转尚未实现。
+原型，无需 WSL 或浏览器。支持保存后重新编译、PDF 自动刷新、跨文件反向定位，以及 Zed 保存后正向跳到 PDF。
 
 ## 快速开始
 
@@ -54,6 +54,30 @@ node src/cli.mjs stop .runtime/demo/main.sync.json
 
 输出请放在桥接仓库 `.runtime` 中或项目根目录以外。桥接程序管理这份 PDF；Zed Tinymist 如需导出 PDF，请使用另一输出路径，避免两个编译器竞争。保存 `.typ` 后 watcher 会检测变化；尚未保存的 Zed buffer 不在桥接的检查范围内。
 
+## Ctrl+S 保存并跳转
+
+保持 watcher 运行，执行一次：
+
+```powershell
+pwsh -NoProfile -File scripts/setup-forward.ps1 -Config thesis.local.json
+```
+
+脚本备份并更新 Zed 全局 tasks.json/keymap.json，为 Typst 编辑器绑定 Ctrl+S：先保存当前 buffer，再等待 watcher 编译完成，定位 PDF。Normal/Insert 模式共用此绑定。`:w` 继续只保存。其他语言保留原保存绑定。全局任务当前只对应所选配置的一个项目；项目外 Typst 文件仍会先保存，但跳转会报告不属于当前项目。再次运行脚本可切换配置。
+
+将光标放在实际排版的正文文字上再按 Ctrl+S。注释、空白、未排版代码和部分生成内容可能没有定位结果；此时保存仍完成，任务终端显示错误。任务不会启动 watcher，需先按快速开始运行它。其他未保存的 include 文件需分别保存。
+
+也可手动调用（行列从 1 开始）：
+
+```powershell
+node src/cli.mjs jump thesis.local.json 'D:/your-project/template/thesis.typ' 96 4
+```
+
+Tinymist 返回页面坐标后，桥接选择同页 60pt 内最近文字记录，通过 Sumatra 的 `-forward-search` 定位、高亮；因此高亮是附近文字矩形，不是精确字符。附近没有文字记录时用页面和滚动坐标定位。内容重复出现时采用 Tinymist 返回的第一处位置。
+
+配置增加 `sumatra`（专用程序路径）及 `sumatraProfile`（独立 profile）；安装脚本默认使用 `%LOCALAPPDATA%/SumatraPDF-Zed-1`。光标信息通过 Zed 环境变量读取，支持空格路径。
+
+参考：[Zed 保存任务](https://zed.dev/docs/tasks)、[Sumatra 正向搜索参数](https://www.sumatrapdfreader.org/docs/Command-line-arguments)。
+
 ## 原理和边界
 
 1. 同一个固定版本 Tinymist 分别编译 PDF 和提供源码位置查询，使用相同根目录、字体路径。
@@ -90,7 +114,7 @@ just integration
 
 - C# 常驻服务客户端，消除每次点击的 Node 冷启动。
 - 保存后的增量更新、依赖文件监控、中文/数学/重复内容准确性测试。
-- Zed 正向跳转任务、项目主文件固定和安装/卸载命令。
+- 多项目配置自动选择及安装/卸载命令。
 - 用自动化 GUI 测试覆盖不同 SumatraPDF 版本。
 
 ## 参考与实现来源

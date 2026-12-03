@@ -1,4 +1,8 @@
-# 阶段一验证记录
+# 验证记录
+
+正向跳转增量验证：真实 Tinymist 查询覆盖主文件与中文/空格 include 路径；真实 SyncTeX `view` 验证正向记录可解析到目标页；保存后立即请求定位会等待新的编译结果。原有过期记录、编译失败及恢复测试继续通过。
+
+南京大学模板 `thesis.typ:96:4` 返回第 11 页，已实际调用专用 SumatraPDF 的 forward-search 参数。已安装 Zed `save: current` 任务和 Typst 编辑器 Ctrl+S 绑定，实际键盘手势仍需用户验收。无映射位置会超时并让 mapper 自动重建恢复；高亮使用同页邻近文字记录。
 
 环境：Windows，Node 24.13.0，Python 3.12.4，Tinymist 0.14.20 / Typst 0.14.2，Poppler 24.03.0，TeX Live 2024 SyncTeX。
 
