@@ -146,8 +146,8 @@ export async function jump(configPath,filepath,line,column) {
   const target=await forward(config.output.replace(/\.pdf$/i,'.sync.json'),filepath,line,column);
   if(target.superseded)return target;
   await new Promise((accept,reject)=>{
-    const child=spawn(config.sumatra,viewerArgs(config,target),{stdio:'ignore',detached:true});
-    child.once('error',reject);child.once('spawn',()=>{child.unref();accept();});
+    const child=spawn(path.join(here,'../.runtime/ViewerBridge.exe'),[config.sumatra,config.sumatraProfile,...viewerArgs(config,target).slice(2)],{stdio:'ignore',windowsHide:true});
+    child.once('error',reject);child.once('exit',code=>code===0?accept():reject(Error('Viewer bridge failed; see .runtime/viewer-bridge.log')));
   });
   return target;
 }
