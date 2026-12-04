@@ -42,7 +42,7 @@ $addition = @'
   {
     "context": "Editor && (extension == typ || extension == typst)",
     "bindings": {
-      "ctrl-s": ["task::Spawn", {"task_name": "Typst / Sumatra: save and jump"}]
+      "ctrl-alt-shift-f12": ["task::Spawn", {"task_name": "Typst / Sumatra: save and jump"}]
     }
   }
 ]
@@ -50,4 +50,4 @@ $addition = @'
 $updated = [regex]::Replace($original, '\]\s*$', $addition)
 $null = ConvertFrom-Json $updated
 [IO.File]::WriteAllText($keymapPath,$updated,[Text.UTF8Encoding]::new($false))
-Write-Output 'Installed Typst Ctrl+S: save current buffer, then jump. Other languages retain Save.'
+Write-Output 'Installed Typst Caps+T carrier: save current buffer, then jump. Other languages retain Save.'

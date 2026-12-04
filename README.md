@@ -155,3 +155,15 @@ and sends WM_COPYDATA only to a window owned by the requested executable path.
 Errors are recorded in `.runtime/viewer-bridge.log`. Restart Helix/texlab after
 changing its forwardSearch command. Separate executable paths are required.
 Profile directories remain in their existing locations; migration is independent.
+
+## Dedicated save-and-jump key (local configuration)
+
+Caps+T now sends left Ctrl+Alt+Shift+F12. Zed binds this carrier to the
+Typst save-and-jump task; Ctrl+S inherits the editor defaults. Caps+semicolon
+sends Escape globally through the existing AHK U1 dispatcher.
+Helix binds the carrier in normal/insert/select modes to save and then run
+`scripts/helix-viewer.mjs jump SOURCE LINE`. Texlab's after-build callback
+runs `record PDF SOURCE` only: ordinary saves compile without opening Sumatra.
+The jump waits up to two minutes for matching source content, a current PDF,
+and SyncTeX. Errors are shown through Helix's shell command result.
+Reload Helix configuration and restart texlab after installation.
